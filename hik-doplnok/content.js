@@ -23,6 +23,24 @@
     if (tag) h.SessionTag = tag;
     return h;
   }
+  // Vo Firefoxe ide fetch obsahového skriptu s oprávneniami doplnku. content.fetch pošle požiadavku
+  // ako samotná stránka kamery (rovnaký pôvod, rovnaké cookies). Chrome to robí sám.
+  const IS_FF = typeof content === 'object' && content !== null && typeof content.fetch === 'function' && typeof cloneInto === 'function';
+  async function pfetch(url, opts) {
+    opts = opts || {};
+    if (!IS_FF) return fetch(url, opts);
+    let body = opts.body;
+    if (body instanceof Blob) body = await body.arrayBuffer();
+    const o = { method: opts.method || 'GET', credentials: opts.credentials || 'include', headers: opts.headers || {} };
+    if (body !== undefined) o.body = body;
+    return content.fetch(url, cloneInto(o, content));
+  }
+  // Adresa pre <img> a stiahnutie súboru. Firefox stránke nedovolí načítať blob: adresu doplnku, preto data:.
+  function blobUrl(blob) {
+    if (!IS_FF) return Promise.resolve(URL.createObjectURL(blob));
+    return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+  }
+  const revokeUrl = (u) => { if (u && u.startsWith('blob:')) URL.revokeObjectURL(u); };
   class ApiError extends Error {
     constructor(status, detail) { super(detail || ('HTTP ' + status)); this.status = status; }
   }
@@ -31,7 +49,7 @@
     return [m(/<statusString>([^<]*)/), m(/<subStatusCode>([^<]*)/), m(/<description>([^<]*)/)].filter(Boolean).join(' – ');
   }
   async function apiGet(path) {
-    const r = await fetch(path, { credentials: 'include', headers: headers({ Accept: 'application/xml, */*' }) });
+    const r = await pfetch(path, { credentials: 'include', headers: headers({ Accept: 'application/xml, */*' }) });
     const t = await r.text();
     if (!r.ok) throw new ApiError(r.status, statusDetail(t) || ('HTTP ' + r.status));
     return new DOMParser().parseFromString(t, 'application/xml');
@@ -42,7 +60,7 @@
       console.info('[hik-doplnok] SKÚŠKA – neuložené:', path, body);
       return 'SKÚŠKA (neuložené)';
     }
-    const r = await fetch(path, {
+    const r = await pfetch(path, {
       method: 'PUT', credentials: 'include',
       headers: headers({ 'Content-Type': 'application/xml; charset=UTF-8' }), body,
     });
@@ -270,12 +288,12 @@
     const paths = state.snapPath ? [state.snapPath] : ['/ISAPI/Streaming/channels/102/picture', '/ISAPI/Streaming/channels/101/picture'];
     for (const p of paths) {
       try {
-        const r = await fetch(p, { credentials: 'include', headers: headers() });
+        const r = await pfetch(p, { credentials: 'include', headers: headers() });
         if (!r.ok || !(r.headers.get('content-type') || '').includes('image')) continue;
-        const url = URL.createObjectURL(await r.blob());
+        const url = await blobUrl(await r.blob());
         const old = state.snapUrl; state.snapUrl = url; state.snapPath = p;
         els.img.src = url;
-        if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
+        if (old) setTimeout(() => revokeUrl(old), 2000);
         return true;
       } catch {}
     }
@@ -1167,7 +1185,7 @@
   async function apiSend(method, path, doc) {
     const body = doc ? new XMLSerializer().serializeToString(doc) : undefined;
     if (DRY_RUN) { console.info('[hik-doplnok] SKÚŠKA – neodoslané:', method, path, body ? body.replace(/<(password|loginPassword)>[^<]*/g, '<$1>***') : ''); return 'SKÚŠKA (neodoslané)'; }
-    const r = await fetch(path, { method, credentials: 'include', headers: headers(body ? { 'Content-Type': 'application/xml; charset=UTF-8' } : {}), body });
+    const r = await pfetch(path, { method, credentials: 'include', headers: headers(body ? { 'Content-Type': 'application/xml; charset=UTF-8' } : {}), body });
     const t = await r.text();
     if (!r.ok || /<statusCode>(?![17]<)/.test(t)) throw new ApiError(r.status, statusDetail(t) || ('HTTP ' + r.status));
     return statusDetail(t) || 'OK';
@@ -1847,10 +1865,10 @@
         h('div', { class: 'bandbody narrow' }, h('div', { class: 'btns' }, h('button', { class: 'ghost', onclick: async () => {
           bres.className = 'result'; bres.textContent = 'Sťahujem…';
           try {
-            const rr = await fetch('/ISAPI/System/configurationData', { credentials: 'include', headers: headers() });
+            const rr = await pfetch('/ISAPI/System/configurationData', { credentials: 'include', headers: headers() });
             if (!rr.ok) throw new Error(statusDetail(await rr.text()) || 'HTTP ' + rr.status);
-            const a = h('a', { href: URL.createObjectURL(await rr.blob()), download: `kamera-${location.hostname}-${new Date().toISOString().slice(0, 10)}.bin` });
-            a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+            const a = h('a', { href: await blobUrl(await rr.blob()), download: `kamera-${location.hostname}-${new Date().toISOString().slice(0, 10)}.bin` });
+            shadow.append(a); a.click(); a.remove(); setTimeout(() => revokeUrl(a.href), 5000);
             bres.className = 'result ok'; bres.textContent = 'Záloha je stiahnutá.';
           } catch (e) { bres.className = 'result err'; bres.textContent = 'Kamera zálohu nevydala (' + e.message + '). Použi pôvodné rozhranie: Údržba → Import/export nastavení.'; }
         } }, 'Stiahnuť zálohu')), h('p', { class: 'muted' }, 'Obnova zo zálohy sa robí v pôvodnom rozhraní.'), bres)));
@@ -1955,14 +1973,14 @@
   // binárny súbor do kamery (firmvér, záloha). Kód 7 znamená „hotovo, treba reštart“.
   async function apiUpload(path, file) {
     if (DRY_RUN) { console.info('[hik-doplnok] SKÚŠKA – neodoslané:', path, file && file.name, file && file.size); return 'SKÚŠKA (neodoslané)'; }
-    const r = await fetch(path, { method: 'PUT', credentials: 'include', headers: headers({ 'Content-Type': 'application/octet-stream' }), body: file });
+    const r = await pfetch(path, { method: 'PUT', credentials: 'include', headers: headers({ 'Content-Type': 'application/octet-stream' }), body: file });
     const t = await r.text();
     if (!r.ok || /<statusCode>(?![17]<)/.test(t)) throw new ApiError(r.status, statusDetail(t) || ('HTTP ' + r.status));
     return /<statusCode>7</.test(t) ? 'reboot' : 'OK';
   }
   // vyhľadávanie (nemení nastavenia, preto beží aj v režime skúšky)
   async function apiSearch(path, body) {
-    const r = await fetch(path, { method: 'POST', credentials: 'include', headers: headers({ 'Content-Type': 'application/xml; charset=UTF-8' }), body });
+    const r = await pfetch(path, { method: 'POST', credentials: 'include', headers: headers({ 'Content-Type': 'application/xml; charset=UTF-8' }), body });
     const t = await r.text();
     if (!r.ok) throw new ApiError(r.status, statusDetail(t) || ('HTTP ' + r.status));
     return new DOMParser().parseFromString(t, 'application/xml');
@@ -2015,14 +2033,15 @@
     }
     start() {
       if (this.ac) return;
-      const ac = this.ac = new AbortController();
+      const ac = this.ac = { aborted: false, rd: null };
       (async () => {
-        while (!ac.signal.aborted) {
+        while (!ac.aborted) {
           try {
-            const r = await fetch('/ISAPI/Event/notification/alertStream', { credentials: 'include', headers: headers(), signal: ac.signal });
+            const r = await pfetch('/ISAPI/Event/notification/alertStream', { credentials: 'include', headers: headers() });
             if (!r.ok) throw new Error(r.status === 401 ? 'prihlásenie vypršalo' : 'HTTP ' + r.status);
+            const rd = ac.rd = r.body.getReader(), dec = new TextDecoder();
+            if (ac.aborted) { rd.cancel().catch(() => {}); return; }
             this.err = ''; this.beat = Date.now(); this.drawConn();
-            const rd = r.body.getReader(), dec = new TextDecoder();
             let buf = '';
             for (;;) {
               const { value, done } = await rd.read();
@@ -2036,16 +2055,20 @@
             }
             this.err = 'kamera spojenie ukončila';
           } catch (e) {
-            if (ac.signal.aborted) return;
+            if (ac.aborted) return;
             this.err = e.message;
           }
+          if (ac.aborted) return;
           this.drawConn();
           await new Promise(res => setTimeout(res, 3000));
         }
       })();
       this.tick = setInterval(() => this.drawAll(), 1000);
     }
-    stop() { if (this.ac) this.ac.abort(); this.ac = null; clearInterval(this.tick); }
+    stop() {
+      if (this.ac) { this.ac.aborted = true; if (this.ac.rd) this.ac.rd.cancel().catch(() => {}); }
+      this.ac = null; clearInterval(this.tick);
+    }
     onAlert(xml) {
       const d = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
       const type = txt(d, 'eventType'), st = txt(d, 'eventState'), now = Date.now();

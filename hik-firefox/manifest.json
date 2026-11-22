@@ -1,0 +1,21 @@
+{
+  "manifest_version": 2,
+  "name": "Nastavenie kamier Hikvision",
+  "version": "0.5.1",
+  "description": "Nastavenie kamier Hikvision a HiLook cez ISAPI bez pluginu: detekcia, udalosti, streamy, sieť, čas, používatelia a údržba.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "hik-nastroj@kamery.local",
+      "strict_min_version": "115.0"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/doc/*", "https://*/doc/*"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "background": { "scripts": ["background.js"] },
+  "browser_action": { "default_title": "Prepnúť nástroj kamery / pôvodné rozhranie" }
+}
