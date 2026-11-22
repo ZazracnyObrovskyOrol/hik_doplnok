@@ -1,0 +1,9 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Name=Kamery Hikvision
+Comment=Vyhľadanie kamier Hikvision a zmena ich IP adresy
+Exec="/home/dodo/Desktop/kamery/hik-aplikacia/dist/hik-nastroj"
+Icon=camera-web
+Terminal=false
+Categories=Network;Utility;

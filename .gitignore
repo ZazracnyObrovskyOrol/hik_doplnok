@@ -1,0 +1,7 @@
+.claude/
+dist/
+build/
+__pycache__/
+*.pyc
+*.spec
+zaloha-*.xml

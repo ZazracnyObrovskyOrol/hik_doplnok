@@ -1,0 +1,24 @@
+# Zostaví hik-nastroj pre Windows aj Linux. Spusti ručne v záložke Actions (Run workflow),
+# hotové súbory sú potom v sekcii Artifacts.
+name: build
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pyinstaller
+      - run: pyinstaller --noconfirm --onefile --windowed --name hik-nastroj hik_nastroj.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hik-nastroj-${{ runner.os }}
+          path: dist/*
