@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nastavenie kamier Hikvision",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Nastavenie kamier Hikvision a HiLook cez ISAPI bez pluginu: detekcia, udalosti, streamy, sieť, čas, používatelia a údržba.",
   "content_scripts": [
     {

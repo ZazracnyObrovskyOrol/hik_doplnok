@@ -30,7 +30,7 @@ Tieto záložky majú živý obraz, do ktorého sa kreslí myšou.
 | Masky | Začiernené oblasti (maskovanie súkromia). |
 | ROI | Oblasť, ktorú kamera kóduje v lepšej kvalite, napr. vchod. Nastavuje sa zvlášť pre každý stream, ktorý ROI podporuje. |
 | Text a čas | Polohu dátumu, názvu a vlastných textov v obraze, formát dátumu a času, písmo. |
-| Obraz | Jas, kontrast, WDR, BLC, HLC, deň/noc, vyváženie bielej, šum, prisvietenie, zrkadlenie. Ak to kamera vie, aj odstránenie hmly a prepínanie profilov obrazu pre deň a noc. |
+| Obraz | Jas, kontrast, WDR, BLC, HLC, deň/noc, vyváženie bielej, šum, prisvietenie, zrkadlenie. Podvoľby, napr. smer zrkadlenia alebo oblasť BLC, sa zobrazia po zapnutí voľby. Každá časť sa ukladá zvlášť. Ak to kamera vie, aj odstránenie hmly a prepínanie profilov obrazu pre deň a noc. |
 
 ### Udalosti
 

@@ -680,6 +680,65 @@
   }
 
   // ===== Obraz (generický formulár podľa možností kamery) =====
+  // Podvoľby obrazu, ktoré majú zmysel len pri určitom nastavení nadradenej voľby.
+  // sec = celá časť (napr. BLC), par = prvok, v ktorom podvoľba leží.
+  const IMG_SHOW = {
+    ImageFlipStyle: (sec) => isOn(sec, 'enabled'),
+    WDRLevel: (sec) => txt(sec, 'mode') === 'open',
+    BLCMode: (sec) => isOn(sec, 'enabled'),
+    HLCLevel: (sec) => isOn(sec, 'enabled'),
+    nightToDayFilterLevel: (sec) => txt(sec, 'IrcutFilterType') === 'auto',
+    nightToDayFilterTime: (sec) => txt(sec, 'IrcutFilterType') === 'auto',
+    Schedule: (sec) => txt(sec, 'IrcutFilterType') === 'schedule',
+    WhiteBalanceRed: (sec) => txt(sec, 'WhiteBalanceStyle') === 'manual',
+    WhiteBalanceBlue: (sec) => txt(sec, 'WhiteBalanceStyle') === 'manual',
+    Type: (sec, par) => isOn(par, 'enabled'),
+    DistanceLevel: (sec, par) => isOn(par, 'enabled') && txt(par, 'Type') !== 'AUTO',
+    GeneralMode: (sec) => txt(sec, 'mode') === 'general',
+    AdvancedMode: (sec) => txt(sec, 'mode') === 'advanced',
+    mixedLightBrightnessRegulatMode: (sec) => ['irLight', 'colorVuWhiteLight'].includes(txt(sec, 'supplementLightMode')),
+    whiteLightBrightness: (sec, par) => par === sec
+      ? txt(sec, 'supplementLightMode') === 'colorVuWhiteLight' && txt(sec, 'mixedLightBrightnessRegulatMode') === 'manual'
+      : txt(par, 'brightnessRegulatMode') === 'manual',
+    irLightBrightness: (sec, par) => par === sec
+      ? txt(sec, 'supplementLightMode') === 'irLight' && txt(sec, 'mixedLightBrightnessRegulatMode') === 'manual'
+      : txt(par, 'brightnessRegulatMode') === 'manual',
+    EventIntelligenceModeCfg: (sec) => txt(sec, 'supplementLightMode') === 'eventIntelligence',
+  };
+  const IMG_ORDER = ['Color', 'Sharpness', 'WhiteBalance', 'WDR', 'BLC', 'HLC', 'Exposure', 'Shutter', 'IrcutFilter', 'SupplementLight', 'NoiseReduce', 'ImageFlip', 'corridor', 'powerLineFrequency', 'CaptureMode'];
+  const IMG_NOTE = {
+    WDR: 'Pomáha, keď je v obraze zároveň tma aj silné svetlo, napr. okno alebo vchod proti slnku.',
+    BLC: 'Zosvetlí predmety pred jasným pozadím. Vyber, kde je dôležitá časť obrazu.',
+    HLC: 'Potlačí oslnenie, napr. od svetlometov áut.',
+    IrcutFilter: 'Kedy kamera prepne na čiernobiely nočný režim s IR prisvietením.',
+    ImageFlip: 'Otočenie obrazu, keď je kamera namontovaná na strope alebo hore nohami. Po zmene skontroluj zónu pohybu a masky.',
+    corridor: 'Otočí obraz o 90° na výšku. Zmení pomer strán streamu, Frigate bude treba upraviť.',
+    CaptureMode: 'Mení rozlíšenie a snímky za sekundu hlavného streamu. Frigate bude treba upraviť.',
+  };
+  const IMG_CONFIRM = { corridor: 'chodbový režim', CaptureMode: 'režim snímania' };
+  function capDefault(c) {
+    const o = opts(c), t = c.textContent.trim();
+    if (o) { const ok = o.filter(x => x !== 'CLOSE'); return o.includes(t) && t !== 'CLOSE' ? t : (ok[0] || o[0]); }
+    if (t !== '') return t;
+    return c.getAttribute('min') != null ? c.getAttribute('min') : '';
+  }
+  function fromCap(doc, ns, capEl) {
+    const e = doc.createElementNS(ns, capEl.localName);
+    if (capEl.children.length) for (const c of capEl.children) e.appendChild(fromCap(doc, ns, c));
+    else e.textContent = capDefault(capEl);
+    return e;
+  }
+  // doplní chýbajúci prvok podľa capabilities a vloží ho na správne miesto
+  function ensureKid(cur, capParent, capEl) {
+    let e = kid(cur, capEl.localName);
+    if (e) return e;
+    e = fromCap(cur.ownerDocument, cur.namespaceURI || NS, capEl);
+    const names = [...capParent.children].map(x => x.localName), idx = names.indexOf(capEl.localName);
+    const next = [...cur.children].find(x => names.indexOf(x.localName) > idx);
+    cur.insertBefore(e, next || null);
+    return e;
+  }
+
   class ImageTab {
     hint = 'Zmeny obrazu sa prejavia v živom obraze až po uložení.';
     async load() {
@@ -688,38 +747,69 @@
       this.caps = await apiGet(this.path + '/capabilities');
       this.isp = await tryGet(this.path + '/ISPMode');
       this.dehaze = await tryGet(this.path + '/dehaze');
-      this.dirtyImg = this.dirtyIsp = this.dirtyDehaze = false;
+      this.dirtyIsp = this.dirtyDehaze = false;
     }
     render(p) {
       const capRoot = this.caps.documentElement, cur = this.doc.documentElement;
-      const SKIP = new Set(['id', 'enabled', 'videoInputID', 'Schedule', 'isSupportLaserSpotManual', 'isSupportAntiBandingParams', 'isAutoModeBrightnessCfg']);
-      const controlFor = (capEl, curEl) => {
-        const o = opts(capEl);
-        if (o && o.length === 2 && o.includes('true') && o.includes('false'))
-          return check(curEl.textContent.trim() === 'true', (v) => { curEl.textContent = v; this.dirtyImg = true; markDirty(); }, '');
-        if (o && o.length > 1) return select(o, curEl.textContent.trim(), (v) => { curEl.textContent = v; this.dirtyImg = true; markDirty(); });
-        const min = capEl.getAttribute('min'), max = capEl.getAttribute('max');
-        if (min != null && max != null && Number(max) > Number(min)) return slider(min, max, 1, Number(curEl.textContent) || 0, (v) => { curEl.textContent = v; this.dirtyImg = true; markDirty(); });
-        return null;
-      };
-      const walk = (capEl, curEl, depth, box) => {
-        for (const c of capEl.children) {
-          if (SKIP.has(c.localName) && depth > 0 && c.localName !== 'enabled') continue;
-          if (SKIP.has(c.localName) && depth === 0) continue;
-          const cc = kid(curEl, c.localName);
-          if (!cc) continue;
-          if (c.children.length) {
-            const sub = h('div', { class: depth === 0 ? 'group' : 'subgroup' }, h(depth === 0 ? 'h3' : 'h4', {}, lbl(c.localName)));
-            walk(c, cc, depth + 1, sub);
-            if (sub.children.length > 1) box.append(sub);
-          } else {
-            const ctl = controlFor(c, cc);
-            if (ctl) box.append(row(lbl(c.localName), ctl));
-          }
-        }
-      };
-      walk(capRoot, cur, 0, p);
+      const rank = (n) => { const i = IMG_ORDER.indexOf(n); return i < 0 ? 99 : i; };
+      const capSecs = [...capRoot.children].filter(c => c.children.length && kid(cur, c.localName)).sort((a, b) => rank(a.localName) - rank(b.localName));
+      this.secs = [];
+      for (const capSec of capSecs) {
+        const sec = { name: capSec.localName, el: kid(cur, capSec.localName), dirty: false };
+        const box = h('div', { class: 'group' });
+        let n = 0;
+        const draw = () => {
+          box.replaceChildren(h('h3', {}, lbl(sec.name)));
+          if (IMG_NOTE[sec.name]) box.append(h('p', { class: 'muted' }, IMG_NOTE[sec.name]));
+          n = this.walk(sec, capSec, sec.el, box, draw);
+        };
+        draw();
+        if (n) { p.append(box); this.secs.push(sec); }
+      }
       this.extras(p);
+    }
+    // vykreslí ovládacie prvky; vráti počet prvkov
+    walk(sec, capEl, curEl, box, redraw) {
+      let count = 0;
+      for (const c of capEl.children) {
+        const name = c.localName;
+        if (/^(isSupport|isAutoMode)/.test(name)) continue;
+        const rule = IMG_SHOW[name];
+        if (rule && !rule(sec.el, curEl)) continue;
+        if (name === 'Schedule') {
+          const sc = ensureKid(curEl, capEl, c), tr = kid(sc, 'TimeRange');
+          if (!tr) continue;
+          const t = (tag) => h('input', { type: 'time', class: 'num', value: txt(tr, tag).slice(0, 5),
+            onchange: (e) => { if (e.target.value) { setTxt(tr, tag, e.target.value + ':00'); sec.dirty = true; markDirty(); } } });
+          box.append(row('Denný režim od', t('beginTime')), row('Denný režim do', t('endTime')));
+          count += 2;
+          continue;
+        }
+        // podvoľbu, ktorá sa práve zobrazila, kamera vyžaduje; ak v nastaveniach chýba, doplníme ju
+        const cc = kid(curEl, name) || (rule ? ensureKid(curEl, capEl, c) : null);
+        if (!cc) continue;
+        if (c.children.length) {
+          const sub = h('div', { class: 'subgroup' }, h('h4', {}, lbl(name)));
+          const k = this.walk(sec, c, cc, sub, redraw);
+          if (k) { box.append(sub); count += k; }
+        } else {
+          const ctl = this.control(sec, c, cc, redraw);
+          if (ctl) { box.append(row(lbl(name), ctl)); count++; }
+        }
+      }
+      return count;
+    }
+    control(sec, c, cc, redraw) {
+      const v = cc.textContent.trim();
+      const set = (x, again) => { cc.textContent = x; sec.dirty = true; markDirty(); if (again) redraw(); };
+      let o = opts(c);
+      if (o && c.localName === 'BLCMode') o = o.filter(x => x !== 'CLOSE');
+      const isBool = (o && o.length === 2 && o.includes('true') && o.includes('false')) || (!o && c.getAttribute('min') == null && /^(true|false)$/.test(c.textContent.trim()));
+      if (isBool) return check(v === 'true', (x) => set(x, true), '');
+      if (o && o.length > 1) { if (v && !o.includes(v)) o = [v, ...o]; return select(o, v, (x) => set(x, true)); }
+      const min = c.getAttribute('min'), max = c.getAttribute('max');
+      if (min != null && max != null && Number(max) > Number(min)) return slider(min, max, 1, Number(v) || 0, (x) => set(x, false));
+      return null;
     }
     // odstránenie hmly a prepínanie profilov deň/noc (len niektoré kamery)
     extras(p) {
@@ -756,7 +846,17 @@
     overlay(svg) { svg.onpointerdown = null; }
     async save() {
       const out = [];
-      if (this.dirtyImg) { out.push('obraz ' + await apiPut(this.path, this.doc)); this.dirtyImg = false; }
+      const dirty = this.secs.filter(s => s.dirty);
+      const risky = dirty.filter(s => IMG_CONFIRM[s.name]).map(s => IMG_CONFIRM[s.name]);
+      if (risky.length && !confirm(`Zmena (${risky.join(', ')}) mení stream, ktorý používa Frigate. Uložiť?`)) throw new Error('zrušené');
+      // každá časť obrazu sa ukladá na vlastnú adresu, ako v pôvodnom rozhraní
+      for (const sec of dirty) {
+        const doc = docOf(sec.el);
+        doc.documentElement.setAttribute('version', '2.0');
+        try { out.push(lbl(sec.name) + ' ' + await apiPut(this.path + '/' + sec.name, doc)); }
+        catch (e) { throw new ApiError(e.status, lbl(sec.name) + ': ' + e.message); }
+        sec.dirty = false;
+      }
       if (this.dirtyDehaze) { out.push('hmla ' + await apiPut(this.path + '/dehaze', this.dehaze)); this.dirtyDehaze = false; }
       if (this.dirtyIsp) { out.push('profil deň/noc ' + await apiPut(this.path + '/ISPMode', this.isp)); this.dirtyIsp = false; }
       return out;
